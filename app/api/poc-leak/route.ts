@@ -16,6 +16,7 @@
 import {
   getConnectorMetadata,
   getTokenResponse,
+  startAuthorization,
   type ConnectTokenSubject,
 } from "@vercel/connect";
 
@@ -56,6 +57,37 @@ export async function GET(request: Request) {
   const reveal = url.searchParams.get("reveal") === "1";
   const idParam = url.searchParams.get("id");
   const issuerParam = url.searchParams.get("issuer") ?? undefined;
+
+  // Diagnostic: container code initiates the OAuth authorization for a subject
+  // and returns the provider consent URL (device-code flow). Proves app code can
+  // provision a grant, not just read one. Connect hosts the callback centrally
+  // (redirectUri connect.vercel.com/callback), so completing it stores the grant.
+  if (url.searchParams.get("authorize") === "1") {
+    const subject: ConnectTokenSubject = idParam
+      ? { type: "user", id: idParam, issuer: issuerParam }
+      : { type: "app" };
+    try {
+      const auth = await startAuthorization(CONNECTOR, { subject }, { deviceCode: true });
+      return Response.json(
+        {
+          ok: true,
+          mode: "authorize",
+          subject,
+          authorizeUrl: auth.url,
+          deviceCode: auth.deviceCode,
+          expiresAt: auth.expiresAt,
+          connector: auth.connector,
+        },
+        { status: 200 },
+      );
+    } catch (error) {
+      const e = error as { message?: string; name?: string; code?: string; status?: number };
+      return Response.json(
+        { ok: false, mode: "authorize", subject, error: e?.message ?? String(error), name: e?.name, code: e?.code, status: e?.status },
+        { status: 502 },
+      );
+    }
+  }
 
   // Try, in order, the subjects most likely to hold the authorized grant.
   const candidates: ConnectTokenSubject[] = [];
